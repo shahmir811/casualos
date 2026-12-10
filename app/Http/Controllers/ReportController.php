@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Exports\BankAccountBreakdownExport;
 use App\Exports\CustomerOrderBillExport;
 use App\Exports\DispatchHistoryExport;
+use App\Exports\InvoiceBasedReportExport;
 use App\Exports\ReceivablesByBankExport;
 use App\Models\BankAccount;
 use App\Models\Catalogue;
@@ -337,6 +338,145 @@ class ReportController extends Controller
 
         return (new CustomerOrderBillExport($orders, $selectedCatalogue))
             ->download('customer-order-bill-' . str($selectedCatalogue->name)->slug() . '.xlsx');
+    }
+
+    // ── Invoice Based Report ─────────────────────────────────────────────────
+    // All catalogues (ignores the sidebar's active catalogue), one row per order,
+    // filterable by order-number range and sortable asc/desc. Cancelled orders are
+    // listed in sequence (shown as 0 qty / 0 bill) but excluded from the totals.
+
+    public function invoiceBased(Request $request)
+    {
+        $filters = $this->invoiceBasedFilters($request);
+
+        $rows = $this->invoiceBasedQuery($filters)
+            ->paginate(100)
+            ->withQueryString()
+            ->through(fn ($row) => $this->mapInvoiceBasedRow($row));
+
+        $totals = $this->invoiceBasedTotals($filters);
+
+        return view('reports.invoice-based', compact('rows', 'totals', 'filters'));
+    }
+
+    public function invoiceBasedPdf(Request $request)
+    {
+        // dompdf holds the whole table in memory: ~50MB fixed + ~0.25MB per order
+        // (measured 2026-12-10, 418 orders = 157MB). The 256MB site-wide limit would
+        // fail at ~800 orders, so this one download gets a higher ceiling.
+        ini_set('memory_limit', '1024M');
+        set_time_limit(120);
+
+        $filters     = $this->invoiceBasedFilters($request);
+        $rows        = $this->invoiceBasedQuery($filters)->get()->map(fn ($row) => $this->mapInvoiceBasedRow($row));
+        $totals      = $this->invoiceBasedTotals($filters);
+        $logoDataUri = pdf_logo_data_uri();
+
+        return Pdf::loadView('reports.invoice-based-pdf', compact('rows', 'totals', 'filters', 'logoDataUri'))
+            ->setPaper('a4', 'portrait')
+            ->download('invoice-based-report.pdf');
+    }
+
+    public function invoiceBasedExcel(Request $request)
+    {
+        $filters = $this->invoiceBasedFilters($request);
+        $rows    = $this->invoiceBasedQuery($filters)->get()->map(fn ($row) => $this->mapInvoiceBasedRow($row));
+        $totals  = $this->invoiceBasedTotals($filters);
+
+        return (new InvoiceBasedReportExport($rows, $totals))->download('invoice-based-report.xlsx');
+    }
+
+    private function invoiceBasedFilters(Request $request): array
+    {
+        $validated = $request->validate([
+            'from' => ['nullable', 'integer', 'min:0'],
+            'to'   => ['nullable', 'integer', 'min:0'],
+            'sort' => ['nullable', 'in:asc,desc'],
+        ]);
+
+        $from = isset($validated['from']) ? (int) $validated['from'] : null;
+        $to   = isset($validated['to']) ? (int) $validated['to'] : null;
+
+        // Forgive a reversed range rather than returning nothing.
+        if ($from !== null && $to !== null && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+
+        return ['from' => $from, 'to' => $to, 'sort' => $validated['sort'] ?? 'asc'];
+    }
+
+    /**
+     * Base query, filtered by range but not yet sorted/selected. order_number is a
+     * varchar holding both legacy 6-digit and sequential 7-digit numbers, so it is
+     * cast to a number for both range comparison and sorting (a string sort would
+     * put 106371 after 1005335).
+     */
+    private function invoiceBasedBaseQuery(array $filters): \Illuminate\Database\Query\Builder
+    {
+        $itemQty = DB::table('order_items')
+            ->select('order_id', DB::raw('SUM(total_qty) as total_qty'))
+            ->groupBy('order_id');
+
+        return DB::table('orders')
+            ->leftJoin('catalogues', 'orders.catalogue_id', '=', 'catalogues.id')
+            ->leftJoin('customers', 'orders.customer_id', '=', 'customers.id')
+            ->leftJoinSub($itemQty, 'oi', 'oi.order_id', '=', 'orders.id')
+            ->when($filters['from'] !== null, fn ($q) => $q->whereRaw('CAST(orders.order_number AS UNSIGNED) >= ?', [$filters['from']]))
+            ->when($filters['to'] !== null, fn ($q) => $q->whereRaw('CAST(orders.order_number AS UNSIGNED) <= ?', [$filters['to']]));
+    }
+
+    private function invoiceBasedQuery(array $filters): \Illuminate\Database\Query\Builder
+    {
+        return $this->invoiceBasedBaseQuery($filters)
+            ->select(
+                'orders.id',
+                'orders.order_number',
+                'orders.submitted_at',
+                'orders.status',
+                'orders.total_amount',
+                DB::raw('catalogues.name as catalogue_name'),
+                DB::raw('COALESCE(customers.name, orders.submitted_name) as customer_name'),
+                DB::raw('COALESCE(customers.city, orders.submitted_city) as city'),
+                DB::raw('COALESCE(oi.total_qty, 0) as total_qty')
+            )
+            ->orderByRaw('CAST(orders.order_number AS UNSIGNED) ' . ($filters['sort'] === 'desc' ? 'DESC' : 'ASC'));
+    }
+
+    private function invoiceBasedTotals(array $filters): object
+    {
+        $t = $this->invoiceBasedBaseQuery($filters)
+            ->selectRaw("SUM(CASE WHEN orders.status <> 'cancelled' THEN 1 ELSE 0 END) as orders_count")
+            ->selectRaw("SUM(CASE WHEN orders.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count")
+            ->selectRaw("SUM(CASE WHEN orders.status <> 'cancelled' THEN COALESCE(oi.total_qty, 0) ELSE 0 END) as total_qty")
+            ->selectRaw("SUM(CASE WHEN orders.status <> 'cancelled' THEN orders.total_amount ELSE 0 END) as total_bill")
+            ->first();
+
+        return (object) [
+            'orders'    => (int) ($t->orders_count ?? 0),
+            'cancelled' => (int) ($t->cancelled_count ?? 0),
+            'qty'       => (int) ($t->total_qty ?? 0),
+            'bill'      => (float) ($t->total_bill ?? 0),
+        ];
+    }
+
+    private function mapInvoiceBasedRow(object $row): object
+    {
+        $cancelled = $row->status === 'cancelled';
+        $qty       = $cancelled ? 0 : (int) $row->total_qty;
+        $bill      = $cancelled ? 0.0 : (float) $row->total_amount;
+
+        return (object) [
+            'id'             => $row->id,
+            'order_number'   => $row->order_number,
+            'order_date'     => \Illuminate\Support\Carbon::parse($row->submitted_at),
+            'catalogue_name' => $row->catalogue_name ?? '—',
+            'customer_name'  => $row->customer_name,
+            'city'           => $row->city,
+            'cancelled'      => $cancelled,
+            'qty'            => $qty,
+            'rate'           => $qty > 0 ? (int) round($bill / $qty) : null,
+            'bill'           => $bill,
+        ];
     }
 
     // ── Bank Account Breakdown ────────────────────────────────────────────────

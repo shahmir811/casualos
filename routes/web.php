@@ -352,6 +352,9 @@ Route::middleware(['auth', 'active'])->group(function () {
         Route::get('bank-collection/excel', [BankCollectionReportController::class, 'excel'])->name('bank-collection.excel');
 
         // Payment reports
+        Route::get('invoice-based-report',          [ReportController::class, 'invoiceBased'])->name('invoice-based');
+        Route::get('invoice-based-report/pdf',      [ReportController::class, 'invoiceBasedPdf'])->name('invoice-based.pdf');
+        Route::get('invoice-based-report/excel',    [ReportController::class, 'invoiceBasedExcel'])->name('invoice-based.excel');
         Route::get('customer-order-bill',           [ReportController::class, 'customerOrderBill'])->name('customer-order-bill');
         Route::get('customer-order-bill/pdf',       [ReportController::class, 'customerOrderBillPdf'])->name('customer-order-bill.pdf');
         Route::get('customer-order-bill/excel',     [ReportController::class, 'customerOrderBillExcel'])->name('customer-order-bill.excel');
