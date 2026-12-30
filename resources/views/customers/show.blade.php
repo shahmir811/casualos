@@ -59,7 +59,7 @@
 <div class="grid grid-cols-1 sm:grid-cols-{{ $hideFinancials ? 2 : 3 }} gap-4 mb-7">
     <div class="stat-card">
         <p class="text-[#6E6E73] text-xs font-medium uppercase tracking-widest mb-1">Total Orders</p>
-        <p class="text-[#1D1D1F] text-2xl font-light">{{ $customer->orders->count() }}</p>
+        <p class="text-[#1D1D1F] text-2xl font-light">{{ $customer->orders_count }}</p>
     </div>
     @if(!$hideFinancials)
     <div class="stat-card">
@@ -551,6 +551,8 @@
                     <th class="text-left">Catalogue</th>
                     @if(!$hideFinancials)
                     <th class="text-left">Amount</th>
+                    <th class="text-left">Paid</th>
+                    <th class="text-left">Receivable</th>
                     @endif
                     <th class="text-left">Status</th>
                     <th class="text-left">Date</th>
@@ -571,7 +573,19 @@
                     <td class="font-medium">#{{ $order->order_number }}</td>
                     <td class="text-[#6E6E73]">{{ $order->catalogue->name ?? '—' }}</td>
                     @if(!$hideFinancials)
-                    <td>PKR {{ number_format($order->total_amount, 0) }}</td>
+                    @php
+                        $paid       = (float) $order->total_paid;
+                        $receivable = max(0, (float) $order->total_amount - $paid);
+                    @endphp
+                    <td class="whitespace-nowrap">PKR {{ number_format($order->total_amount, 0) }}</td>
+                    <td class="whitespace-nowrap">PKR {{ number_format($paid, 0) }}</td>
+                    <td class="whitespace-nowrap">
+                        @if($receivable > 0)
+                            <span class="text-red-600 font-medium">PKR {{ number_format($receivable, 0) }}</span>
+                        @else
+                            <span class="text-[#86868B]">PKR 0</span>
+                        @endif
+                    </td>
                     @endif
                     <td>
                         <span class="{{ $statusBadge[$order->status] ?? 'badge bg-[#F5F5F7] text-[#6E6E73]' }}">{{ $order->status }}</span>
@@ -582,9 +596,25 @@
                     </td>
                 </tr>
                 @empty
-                <tr><td colspan="{{ $hideFinancials ? 5 : 6 }}" class="text-center text-[#86868B] py-10">No orders yet.</td></tr>
+                <tr><td colspan="{{ $hideFinancials ? 5 : 8 }}" class="text-center text-[#86868B] py-10">No orders yet.</td></tr>
                 @endforelse
             </tbody>
+            @if(!$hideFinancials && $customer->orders->isNotEmpty())
+            @php
+                $sumAmount     = $customer->orders->sum(fn($o) => (float) $o->total_amount);
+                $sumPaid       = $customer->orders->sum(fn($o) => (float) $o->total_paid);
+                $sumReceivable = $customer->orders->sum(fn($o) => max(0, (float) $o->total_amount - (float) $o->total_paid));
+            @endphp
+            <tfoot>
+                <tr class="bg-[#F5F5F7] font-semibold">
+                    <td colspan="2">Total</td>
+                    <td class="whitespace-nowrap">PKR {{ number_format($sumAmount, 0) }}</td>
+                    <td class="whitespace-nowrap">PKR {{ number_format($sumPaid, 0) }}</td>
+                    <td class="whitespace-nowrap {{ $sumReceivable > 0 ? 'text-red-600' : '' }}">PKR {{ number_format($sumReceivable, 0) }}</td>
+                    <td colspan="3"></td>
+                </tr>
+            </tfoot>
+            @endif
         </table>
     </div>
 </div>
