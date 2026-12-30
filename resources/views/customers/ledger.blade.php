@@ -68,8 +68,9 @@
                 $prefix   = $entry->amount > 0 ? '+' : ($entry->amount < 0 ? '−' : '');
                 $refKey   = $entry->reference_type . ':' . $entry->reference_id;
                 $orderRef = $orderMap[$refKey] ?? null;
+                $pendingAmount = $entry->transaction_type === 'order_charged' ? ($orderRef['pending'] ?? 0) : 0;
             @endphp
-            <tr>
+            <tr class="{{ $pendingAmount > 0 ? 'bg-amber-50' : '' }}">
                 <td class="text-[#6E6E73] text-xs whitespace-nowrap">{{ $entry->created_at->format('d M Y') }}</td>
                 <td>
                     <span class="{{ $typeBadge[$entry->transaction_type] ?? 'badge bg-[#F5F5F7] text-[#6E6E73]' }}">
@@ -107,6 +108,9 @@
                            class="text-[#0066CC] hover:underline font-mono">#{{ $orderRef['number'] }}</a>
                         @if($entry->transaction_type === 'payment_received' && !empty($orderRef['payment_seq']))
                             <div class="text-[10px] text-[#86868B] font-mono">#{{ $orderRef['number'] }}p{{ $orderRef['payment_seq'] }}</div>
+                        @endif
+                        @if($pendingAmount > 0)
+                            <div class="mt-1"><span class="badge bg-amber-100 text-amber-800">Pending PKR {{ number_format($pendingAmount, 0) }}</span></div>
                         @endif
                         @if($entry->transaction_type === 'order_reduced' && $entry->reference_id)
                             <button type="button"
