@@ -75,12 +75,13 @@ class CustomerController extends Controller
     public function show(Customer $customer)
     {
         $customer->load([
-            'orders' => fn($q) => $q->latest()->take(10),
+            'orders' => fn($q) => $q->latest(),
+            'orders.catalogue',
             'advancePayments.bankAccount',
             'refunds.refundedBy',
             'refunds.order',
             'refunds.reduction',
-        ]);
+        ])->loadCount('orders');
         $bankAccounts = BankAccount::where('is_active', true)->orderBy('title')->get();
         $hideFinancials = Auth::user()->role === 'production_manager';
         $isAdmin = Auth::user()->role === 'admin';

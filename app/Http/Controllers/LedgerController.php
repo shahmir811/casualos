@@ -145,9 +145,13 @@ class LedgerController extends Controller
         if ($directIds) {
             Order::whereIn('id', $directIds)
                 ->with('catalogue:id,name')
-                ->get(['id', 'order_number', 'catalogue_id'])
+                ->get(['id', 'order_number', 'catalogue_id', 'total_amount', 'total_paid'])
                 ->each(function ($o) use (&$orderMap, $pack) {
-                    $orderMap[Order::class . ':' . $o->id] = $pack($o);
+                    // pending = amount still due on the order, used to highlight
+                    // its order_charged row on the ledger screen
+                    $orderMap[Order::class . ':' . $o->id] = $pack($o) + [
+                        'pending' => max(0, (float) $o->total_amount - (float) $o->total_paid),
+                    ];
                 });
         }
 
