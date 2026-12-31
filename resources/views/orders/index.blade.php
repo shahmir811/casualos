@@ -266,8 +266,11 @@
                         $ql  = $order->netSizeQty('l');
                         $qxl = $order->netSizeQty('xl');
                         $totalPieces = $qxs + $qs + $qm + $ql + $qxl;
+                        $pendingAmount = (!$hideFinancials && $order->status !== 'cancelled')
+                            ? max(0, (float) $order->total_amount - (float) $order->total_paid)
+                            : 0;
                     @endphp
-                    <tr class="{{ $order->is_flagged ? 'border-l-4 border-l-[#FF3B30]' : '' }}">
+                    <tr class="{{ $order->is_flagged ? 'border-l-4 border-l-[#FF3B30]' : '' }} {{ $pendingAmount > 0 ? 'bg-amber-50' : '' }}">
 
                         {{-- Checkbox --}}
                         @if(in_array(Auth::user()->role, ['admin', 'accountant', 'production_manager', 'creative_head']) && $selectedCatalogue)
@@ -286,6 +289,9 @@
                         {{-- Order number --}}
                         <td class="text-[#6E6E73] text-xs tabular-nums font-mono">
                             {{ $order->order_number }}
+                            @if($pendingAmount > 0)
+                                <div class="mt-1 font-sans"><span class="badge bg-amber-100 text-amber-800">Pending PKR {{ number_format($pendingAmount, 0) }}</span></div>
+                            @endif
                         </td>
 
                         {{-- Customer name --}}
